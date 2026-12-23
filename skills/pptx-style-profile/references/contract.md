@@ -29,7 +29,7 @@ already applied).
 | --- | --- |
 | `name` | what a build spec names in `"layout"` |
 | `type` | PowerPoint layout type (`title`, `obj`, `secHead`, …) when present |
-| `placeholders[]` | `key` (fill key: `title`, `subtitle`, `body`, `body2`, `pic`, … in reading order), `type`, `idx`, `box`, `prompt`, `prompt_looks_like_content`, `font_size`, `font`, `spacing` `[pt before each paragraph, line-spacing factor]`, `capacity` `[lines, chars per line]` (a planning estimate at 0.5 em; the build skill's fit check with the real font decides) |
+| `placeholders[]` | `key` (fill key: `title`, `subtitle`, `body`, `body2`, `pic`, … in reading order), `type`, `idx`, `box`, `prompt`, `prompt_looks_like_content`, `font_size`, `font`, `spacing` `[pt before each paragraph, line-spacing factor]`, `capacity` `[lines, chars per line]` (a planning estimate at 0.5 em; the build skill's fit check with the real font decides), `frame` (insets, columns, vertical text, wrapping, inherited from layout and master) |
 | `signature` | placeholder count per role; `collision_group` lists layouts with the same signature (an agent cannot tell them apart by structure: choose by name). Same signature is not same capacity |
 | `chrome` | static non-placeholder shapes on the layout (`where: layout`) |
 | `art` | `background` (`image`/`solid`/`none`) and picture count: art on the layout travels with every slide that uses it |
@@ -42,9 +42,9 @@ One entry per slide in the template file.
 
 | Key | Meaning |
 | --- | --- |
-| `id` | stable slug from the slide title (`timeline`, `three-ways-we-help`) |
+| `id` | stable slug from the slide title (`timeline`, `three-ways-we-help`); accents are dropped, other scripts are kept |
 | `slide`, `part`, `layout` | where it lives in the template |
-| `slots` | fill keys → `kind` (`text`, `bullets`, `table`, `image`, `chart`, `bar`, `mark`), index `path` into the shape tree, original `text`, `box`, `capacity` |
+| `slots` | fill keys → `kind` (`text`, `bullets`, `table`, `image`, `chart`, `bar`, `mark`, `object`), index `path` into the shape tree, original `text`, `box`, `capacity` |
 | `repeats` | repeat groups (`g1`, …): sibling groups with the same structure (cards, KPI tiles); fill as a list of at most `count` items, each an object of the inner slot tags; unused members are deleted whole |
 | `dependencies` | images (shared by clones), charts and embeddings (copied per clone) |
 | `placeholders_used` | `false` for decorative slides built from text boxes |
@@ -55,7 +55,10 @@ One entry per slide in the template file.
 Placeholder slots on a pattern reuse the layout's key (`title`, `body3`); other text
 shapes get `t1`, `t2`, … in reading order. `bar` slots are text-less auto-shapes over a
 table (timeline bars, filled with `{"row", "from", "to"}`); `mark` slots are small ones
-(rating dots, kept or deleted).
+(rating dots, kept or deleted). `object` slots (`what`: SmartArt, video or audio, embedded
+object) can only be kept or deleted. `chart` slots carry `chart_type`, `series` (the most a
+fill can hold) and `text` (titles typed into the chart). In a table's `text`, `null` marks a
+cell covered by a merge.
 
 ## derived
 

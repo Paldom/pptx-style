@@ -13,6 +13,7 @@ Copilot-style tools, and the fix. Severity: `error` blocks reliable automation,
 | `textbox-instead-of-placeholder` | warning | tools fill placeholders; a free text box on a layout is invisible to them | replace with a placeholder (or keep it as deliberate fixed chrome) |
 | `duplicate-shape-names` | warning | name-based addressing hits the wrong shape | rename in the Selection Pane; the contract already addresses by index path |
 | `hardcoded-colour` | warning | colours outside the theme survive a re-theme and spread when cloned | map to a theme slot |
+| `uneditable-content` | warning | SmartArt, video or an embedded object: no tool here can fill it, a clone keeps the sample's content | rebuild it from shapes, a table or a standard chart |
 | `export-artifact-names` | info | names like `Google Shape;3265;p106` carry no meaning | rename to describe the role |
 | `decorative-sample-slide` | info | no placeholders: only clone-and-retext can reuse it | rebuild on placeholders if it should be AI-fillable |
 | `layout-without-sample` | info | tools fall back to the bare layout without a density example | add a sample slide per layout |

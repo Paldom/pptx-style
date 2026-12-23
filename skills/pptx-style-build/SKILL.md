@@ -36,7 +36,8 @@ hand-picked colours or fonts.
    banks unless the user asked for pictures.
 3. **Write the spec** (`references/spec.md`): JSON with `layout` / `pattern` / `keep`
    entries, `fill` per slot, `notes` on every content slide (2–5 spoken sentences;
-   detail that does not fit goes here).
+   detail that does not fit goes here). Set `"lang"` (`hu-HU`, `de-DE`) when the text is
+   not in the template's language: spell check and screen readers follow it.
 4. **Preview gate (6+ slides).** Build the cover and the hardest slide (H = its index
    in the spec); the preview is written as `<output>.preview.pptx`:
    ```bash
@@ -49,14 +50,19 @@ hand-picked colours or fonts.
 5. **Build the deck:** `python3 "${CLAUDE_SKILL_DIR}/scripts/build.py" spec.json`.
    Exit 0 clean, 1 lint/fit errors (listed), 2 spec rejected (nothing written; read
    the "did you mean"), 3 the template drifted: re-profile, never bypass. (render.py's
-   exit 3 means only that `--require` was set and LibreOffice is missing.)
+   exit 3 means only that `--require` was set and LibreOffice is missing.) An existing
+   file is only replaced if an earlier build wrote it and nobody edited it since. If the
+   script refuses, choose another `output`, or make that file the `base` to keep what was
+   edited by hand; `--force` only after the user agreed to lose it.
 6. **Fix in the spec, not in the file:** overflow → shorten → move detail to `notes`
    → `allow_split` → a roomier pattern. Never shrink fonts. Two fix passes in total
    across lint and review; hard failures left after that mean the deck is incomplete:
    say so.
 7. **Render and review:** `render.py deck.pptx --contract CONTRACT`, then inspect
-   `contact-sheet.png` against the rubric in `references/qa.md`. Label the result
-   APPROXIMATE if render.py says a theme font is missing (point
+   `contact-sheet.png` against the rubric in `references/qa.md`. The sheet is an
+   overview: small text is not readable on it, so open `slide-NN.png` for slides with a
+   table, small text or a lint warning. Label the result
+   APPROXIMATE if render.py says a theme font is missing or was not used (point
    `PPTX_STYLE_FONT_DIRS` at the licensed font files to fix both fit and render).
 
 ## Edit an existing deck
@@ -65,7 +71,8 @@ Set `"base": "deck.pptx"` (a deck built on the same template; the builder checks
 theme) and a new `output`; the base file is never overwritten. List every base slide
 once: `{"keep": n}` in the order you want, or its number in `"remove"`. A spec that
 leaves a base slide out is rejected, so nothing is dropped by accident. Kept slides pass
-through byte-identical; `fill` (placeholder keys of the slide's layout), `replace`
+through byte-identical; `fill` (placeholder keys of the slide's layout; `null` deletes,
+a picture placeholder takes `{"image", "alt"}`), `replace`
 (`{"old": "new"}` inside one run) or `notes` patch one. Report the
 `unchanged/patched/added/removed` counts from the build output.
 
@@ -105,11 +112,17 @@ the template owner to add a layout.
   pattern whose count fits, or accept the gap.
 - Repeat groups have their own inner tags (`g1: [{"t1": …}]`); a top-level `t1` is a
   different shape.
-- The table header row is part of `tbl1`. Bars address 1-based table cells.
-- Prompt text like agenda `01` is not content: fill those keys (the spec is rejected
-  otherwise).
-- Images: PNG, JPEG or GIF only, centre-cropped to the slot (never stretched), with
-  `alt` text. For SVG, EMF or WebP ask the user for a PNG.
+- The table header row is part of `tbl1`. Bars address 1-based table cells. Text that
+  does not fit a cell makes the row taller and pushes the table down, away from its bars
+  and marks: heed `table-row-grows`.
+- Charts and fixed objects (`chart1`; `obj1` for SmartArt, video, embedded objects) need
+  a decision, or the template's sample numbers and names would ship: fill the chart, or
+  give `null` to delete or `true` to keep. Tell the user about everything kept.
+- Prompt text like agenda `01` is not content: type it into those keys, or give `null`
+  for the lines you do not need (the spec is rejected otherwise).
+- Images: PNG, JPEG or GIF by content, not by name; centre-cropped to the slot (never
+  stretched), with `alt` text; paths are relative to the spec. For SVG, EMF or WebP ask
+  the user for a PNG.
 - New layout slides get footer, date and slide-number placeholders only when the
   template's sample slides carry them; numbers drawn on the master or layout appear on
   every slide anyway.

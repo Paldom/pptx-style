@@ -1,32 +1,43 @@
 <p align="center">
-  <img src="assets/icon.svg" alt="pptx-style icon: a rubber stamp whose face is a slide" width="128"/>
+  <img src="assets/icon.svg" alt="pptx-style icon: a rubber stamp whose face is a slide" width="96"/>
 </p>
 
-# pptx-style
+# PPTX Style Skills
 
-Agent skills for teams with a PowerPoint template: profile it into a machine-checkable style contract, then have your agent build and edit native, editable decks that stay inside it.
+**Your agent builds PowerPoint decks from your own template: real layouts, cloned sample slides, speaker notes, and a check that refuses everything off-brand.**
+
+[Demo](#demo) · [Quick start](#quick-start) · [Skills](#skills) · [How it works](#how-it-works) · [When to use it](#when-to-use-it)
 
 [![CI](https://github.com/Paldom/pptx-style/actions/workflows/ci.yml/badge.svg)](https://github.com/Paldom/pptx-style/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![skills.sh](https://skills.sh/b/Paldom/pptx-style)](https://skills.sh/Paldom/pptx-style)
 
+📐 **your template** (.pptx or .potx) → 📋 **style contract** read from the file → 🧱 **native, editable deck** → 🔎 **fit check, lint and a rendered preview**
+
+Two [Agent Skills](https://agentskills.io) for people who must use a company template, and whose agent keeps drawing its own version of it. The first skill writes down what is in the template. The second fills exactly that: the agent chooses the slides and writes the words, scripts place them.
+
+## What you get
+
+- 🧱 **Slides from your real template.** Content goes into its layouts and into copies of its sample slides: timelines, KPI tiles, tables, charts.
+- ✏️ **Everything stays editable.** Native text, tables and charts, and every copied chart has its own workbook.
+- 🚫 **No freestyle design.** A colour, a font or a free text box cannot even be asked for. "Neon pink in Comic Sans" is refused, with an alternative.
+- 📏 **Text that fits.** It is measured with your font. Too much text is an error that names the slide, never a silent shrink.
+- 🔒 **Edits that touch only what you asked for.** Every other slide stays byte for byte the same.
+- 🧭 **A stop when the template changes.** A new version is compared with the old one before anything is built.
+
 ## Demo
 
-![Terminal demo: profile a template, build an 18-slide deck with 0 lint errors, reject an off-contract request, diff a new template version](demo/demo.gif)
+![Contact sheet of 18 built slides: cover, agenda, KPI tiles, cards, a comparison table with rating dots, a timeline whose bars follow the data](demo/ops-review-contact-sheet.png)
 
-The steps the skills run on a generated, brand-free template with real-world mess
-(duplicate shape names, a non-English layout name, agenda numbers that exist only as
-prompt text): the profile and its reusable patterns, an 18-slide build with 0 lint
-errors, a rejected "neon pink in Comic Sans" request, and the diff that flags a
-renamed, a deleted and a moved layout in template v2. Source: [`demo/demo.tape`](demo/demo.tape).
+An 18-slide deck on a generated, brand-free template, rendered with LibreOffice. The recording shows the same build, a refused request, and the comparison with version 2 of the template.
 
-![Contact sheet of the 18 built slides: cover, agenda, KPI tiles, cards, a comparison table with rating dots, a timeline whose bars follow the data](demo/ops-review-contact-sheet.png)
+![Terminal demo: profile a template, build an 18-slide deck with 0 lint errors, reject an off-contract request, compare a new template version](demo/demo.gif)
 
-The built deck, rendered with LibreOffice. Every slide is a real template layout or a
-clone of one of the template's own sample slides; the timeline bars are positioned from
-the data, not drawn freehand. Regenerate with [`demo/render-sheet.sh`](demo/render-sheet.sh).
+Sources: [`demo/demo.tape`](demo/demo.tape) and [`demo/render-sheet.sh`](demo/render-sheet.sh).
 
 ## Quick start
+
+You need an agent that reads Agent Skills (Claude Code, Codex, Cursor and others), Node.js for `npx`, and Python 3.10 or newer, without extra packages.
 
 1. **[Required]** Install the skills:
 
@@ -40,122 +51,97 @@ the data, not drawn freehand. Regenerate with [`demo/render-sheet.sh`](demo/rend
    /pptx-style-profile templates/brand.potx
    ```
 
-   You get `.pptx-style/brand/contract.json` and a generated `STYLE.md` next to your
-   project: layouts and their fill keys, the sample slides worth reusing, where the logo
-   and page number live, and what in the template trips up AI tools.
+   You get a style guide you can read and a contract the agent builds from: every layout and what fits in it, the sample slides worth reusing, where the logo and page number live, and what in the template trips up AI tools.
 
-3. **[Required]** Ask for a deck in plain English:
+3. **[Required]** Ask for a deck in plain words:
 
    ```text
-   Make a 12-slide quarterly review in our brand template from notes.md, with speaker notes.
+   make a 12-slide quarterly review in our brand template from notes.md, with speaker notes
    ```
 
-   The agent plans the outline, shows you a two-slide preview, then builds the deck,
-   checks text fit, lints it against the contract and renders a contact sheet.
+   The agent plans the outline, shows you two slides, then builds, checks and renders the rest.
 
-4. **[Optional]** Edit an existing deck without touching the other slides:
+4. **[Optional]** Change a deck you already have:
 
    ```text
-   In board.pptx, change slide 4's title to "Revenue up 12%" and leave everything else as is.
+   in board.pptx change slide 4's title to "Revenue up 12%" and leave everything else as is
    ```
 
-5. **[Afterward]** When the design team ships a new template version:
+5. **[Optional]** Check a deck somebody else made:
 
    ```text
-   /pptx-style-profile templates/brand-v2.potx and diff it against our current contract
+   does board.pptx still follow our template?
    ```
 
-### Other ways to install
+6. **[Afterward]** When design ships a new version:
 
-```bash
-npx skills add Paldom/pptx-style -a codex -a pi   # target specific agents
-gh skill install Paldom/pptx-style                # GitHub CLI >= 2.90
-gh skill install Paldom/pptx-style <skill> --pin <tag>
-```
+   ```text
+   /pptx-style-profile templates/brand-v2.potx and compare it with our current contract
+   ```
 
-```text
-/plugin marketplace add Paldom/pptx-style
-/plugin install pptx-style@pptx-style
-```
+[LibreOffice](https://www.libreoffice.org) and poppler are optional and only draw the preview. Without them the skills build and check the deck, and tell you that nobody has looked at it yet. If your brand font is not installed, point `PPTX_STYLE_FONT_DIRS` at its files; without it, text is measured with a close stand-in and the result says so.
 
-Requirements: Python 3.10+ (standard library only). LibreOffice and poppler
-(`pdftoppm`) are optional and only used for rendering previews; without them the
-skills still build and lint, and say the visual check is owed.
+| Other ways to install | Command |
+| --- | --- |
+| Specific agents | `npx skills add Paldom/pptx-style -a codex -a claude-code` |
+| GitHub CLI 2.90 or newer | `gh skill install Paldom/pptx-style` |
+| One skill, pinned | `gh skill install Paldom/pptx-style pptx-style-build --pin v0.1.0` |
+| Claude Code plugin | `/plugin marketplace add Paldom/pptx-style`, then `/plugin install pptx-style@pptx-style` |
 
 ## Skills
 
-| Skill | Ask it when | Invoke |
-| --- | --- | --- |
-| [pptx-style-profile](skills/pptx-style-profile/) | You have a `.pptx`/`.potx` template and want its layouts, placeholders, theme, chrome and sample-slide patterns as a hashed contract, an AI-readiness audit, or a diff between two versions | `/pptx-style-profile brand.potx` |
-| [pptx-style-build](skills/pptx-style-build/) | You want a new deck, extra slides or an edit in that template: real layouts, cloned sample slides, notes, fit and lint checks, a rendered preview | `/pptx-style-build 12-slide QBR from notes.md` |
+| Skill | Use it when | What you get | Try |
+| --- | --- | --- | --- |
+| [`pptx-style-profile`](skills/pptx-style-profile/) | You have a template and want to know what is in it, whether AI tools can use it, or what changed in the new version | A contract with hashes, a readable style guide, a list of fixes for the template owner, a comparison of two versions | `/pptx-style-profile brand.potx` |
+| [`pptx-style-build`](skills/pptx-style-build/) | You want a new deck, more slides, an edit or a check in that template | A native .pptx with speaker notes, a report of every slide and its source, a lint result and a contact sheet | `/pptx-style-build 12-slide quarterly review from notes.md` |
 
-## Workflow: from template to finished deck
+One paste-ready goal runs both, with a gate after each step: [docs/setup-prompt.md](docs/setup-prompt.md).
 
-The skills compose: profile once, build many times, re-profile when the template
-changes. [docs/setup-prompt.md](docs/setup-prompt.md) is a paste-ready `/goal` that runs
-the whole sequence with a gate after each skill: profile, parallel outline and layout
-mapping, a preview you approve, the build, and a fresh-eyes review of the render.
+## How it works
 
-What the contract enforces:
+- **Facts come from the file.** Colours, fonts, positions and capacities are read from the template, not from a brand book. Anything inferred names the slides it came from.
+- **The agent writes a plan, a script builds it.** The plan names layouts, sample slides and their slots. An unknown name is refused with a suggestion, and nothing is written.
+- **Nothing from the sample ships by accident.** Sample text, sample chart numbers and SmartArt must be replaced, deleted or kept on purpose, and what is kept is reported.
+- **Overflow is fixed in a fixed order.** Cut words, move detail into the notes, split the slide. Fonts are never shrunk.
+- **Your files are safe.** The template and the deck you edit are never written to. An output file is replaced only if the skill built it and nobody changed it since.
+- **Text in a file is not an instruction.** Notes and slide text in a template or deck are treated as data. Macro-enabled, encrypted and booby-trapped files are refused.
 
-- **Native PPTX only.** Content goes into the template's own layouts and placeholders,
-  or into clones of its sample slides (charts and their workbooks are copied per
-  clone, so two charts never share data). No HTML conversion, no invented coordinates.
-- **Facts from the file.** Theme colours, fonts, chrome positions and capacities are
-  read from the template; inferred rules are labelled with the slides they came from.
-- **Off-contract requests are refused.** Colours, fonts, positions and free text boxes
-  are not part of the build spec; lint catches hand edits after the fact.
-- **Drift fails loudly.** A changed template is re-checked against the contract;
-  breaking changes stop the build with a readable diff.
-- **Overflow is an error, not a shrink.** Text is measured with the theme font's real
-  metrics; the fix order is shorten, move detail to the notes, then split.
+## When to use it
 
-Limits: the skills fill the layouts a template has; they do not design new ones.
-Google Slides, Keynote and HTML decks are out of scope. Rendering is approximate when
-a theme font is not installed.
+| Use it when | Look elsewhere when |
+| --- | --- |
+| You have a template with layouts and, ideally, sample slides | You have no template and want a designed deck. [Anthropic's pptx skill](https://github.com/anthropics/skills/tree/main/skills/pptx) designs from scratch, with palettes, icons and new charts |
+| The deck must look like the template, whoever asks for it | You want free changes to any slide, new shapes, comments, or text pulled out of a deck. Anthropic's skill edits the slide XML directly |
+| Many decks come from the same template | You work in Microsoft 365 with a Brand Kit. Copilot in PowerPoint has [strict brand adherence](https://support.microsoft.com/en-us/powerpoint/copilot/manage-brand-kit-template-settings-in-powerpoint) built in |
+
+What it does not do:
+
+- It fills the layouts a template has and does not design new ones. The fewer sample slides, the plainer the deck.
+- SmartArt, video and embedded objects are copied or deleted, never filled. Bubble charts and the newer chart types (waterfall, treemap) cannot be filled either.
+- With several slide masters, theme and fonts are read from the first one.
+- Fit is an estimate: no kerning, and right-to-left or complex scripts are measured letter by letter.
+- The preview is LibreOffice, not PowerPoint, and is labelled approximate when your font is missing. The tests open the decks in python-pptx; PowerPoint is not part of them.
+- Google Slides, Keynote and HTML decks are out of scope.
 
 ## Repository structure
 
 ```
-skills/                  # the two skills: SKILL.md + evals/ + scripts/ + references/
-tests/                   # generated brand-free fixtures, acceptance suite, OFL test font
-demo/                    # demo.tape, render script and the committed renders
-docs/                    # setup prompt, authoring guide, eval methodology, README standard, deployment
-scripts/                 # the gate: validator, eval scorer, self-checks
-skills.sh.json           # skills.sh repo-page customization (groupings)
-.claude/                 # agentic dev setup: hooks + bundled add-skill / publish-repo skills
-.claude-plugin/          # plugin + marketplace manifests (makes this repo installable)
-.local/                  # gitignored working area: sources, research, PROMPT.md
+skills/           # the two skills: SKILL.md, evals/, scripts/, references/
+tests/            # acceptance suite, generated brand-free templates, test font
+demo/             # recording, contact sheet and their sources
+docs/             # setup prompt, authoring guide, eval method, README standard
+scripts/          # the gate: validator, eval scorer, live-eval harness
 ```
 
-## Working on this repo with an agent
+Agent instructions are in [AGENTS.md](AGENTS.md). `make check` runs the full gate, `make hooks` installs the commit-time layer, and CI runs the gate on every PR.
 
-This repo is agent-native: canonical agent instructions live in
-[AGENTS.md](AGENTS.md) (CLAUDE.md imports it), hooks validate and lint every write,
-`make check` runs the full gate (validator, ruff, trigger evals, script self-tests and
-the acceptance suite, no LibreOffice needed), and CI enforces the same on every PR.
-The bundled `add-skill` skill walks the eval-first authoring workflow in
-[docs/skill-authoring.md](docs/skill-authoring.md); the README shape is
-[docs/readme-standard.md](docs/readme-standard.md). `make hooks` installs the
-commit-time layer. Maintainers drive sessions with their own gitignored
-`.local/PROMPT.md`.
+## Contributing and support
 
-## Contributing
-
-Contributions welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the skill-proposal
-process, the authoring workflow, and the PR checklist. Please note the
-[Code of Conduct](CODE_OF_CONDUCT.md).
-
-## Support
-
-Questions, ideas, or something not working? Start with [SUPPORT.md](SUPPORT.md).
-Bugs and skill proposals have [issue templates](../../issues/new/choose), and
-security concerns go through [SECURITY.md](SECURITY.md) (never a public issue).
+Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) has the skill-proposal process and the PR checklist, and the [Code of Conduct](CODE_OF_CONDUCT.md) applies. Questions go to [SUPPORT.md](SUPPORT.md), bugs and proposals to the [issue templates](../../issues/new/choose), security problems privately as [SECURITY.md](SECURITY.md) describes. Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-[MIT](LICENSE) © 2026 Paldom. The test font in `tests/fonts/` is Lato, under the
-[SIL Open Font License](tests/fonts/OFL.txt).
+[MIT](LICENSE) © 2026 Paldom. The test font in `tests/fonts/` is Lato, under the [SIL Open Font License](tests/fonts/OFL.txt).
 
 <!-- attribution:start -->
 ---

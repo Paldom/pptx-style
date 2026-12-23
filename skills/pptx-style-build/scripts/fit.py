@@ -20,6 +20,9 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pptx_core as core
+
 TWINS = {
     "calibri": "carlito",
     "cambria": "caladea",
@@ -222,19 +225,23 @@ def check(
     size_pt,
     family,
     bold=False,
-    ins=(91440, 45720, 91440, 45720),
+    frame=None,
     indent_emu=0,
     line_spacing=1.2,
     para_space_pt=0.0,
 ):
-    """Fit verdict for paragraphs in a box: dict(fits, needed, available, how, chars_per_line)."""
-    li, ti, ri, bi = ins
-    width = max(box_emu[2] - li - ri - indent_emu, 1) / EMU_PER_PT
-    height = max(box_emu[3] - ti - bi, 1) / EMU_PER_PT
-    height -= para_space_pt * max(len(paras) - 1, 0)  # space before each later paragraph
+    """Fit verdict for paragraphs in a box: dict(fits, needed, available, how, chars_per_line).
+
+    frame is core.text_frame(): insets, columns, vertical text and wrapping."""
+    w, h, cols = core.text_area(box_emu, frame)
+    width = max(w - indent_emu, 1) / EMU_PER_PT
+    if frame and not frame.get("wrap", True):
+        width = float("inf")
+    # space before each later paragraph; with columns, each column holds its share
+    height = max(h, 1) / EMU_PER_PT - para_space_pt * max(len(paras) - 1, 0) / cols
     line_h = size_pt * line_spacing
-    needed = sum(wrap(p, width, size_pt, family, bold) for p in paras) if paras else 0
-    available = max(int(height // line_h), 1)
+    needed = sum(wrap(x, width, size_pt, family, bold) for p in paras for x in p.split("\n"))
+    available = max(int(height // line_h), 1) * cols
     how = find_font(family, bold)[1]
     avg = measure("abcdefghijklmnopqrstuvwxyz ABCDE", size_pt, family, bold)[0] / 32
     return {
@@ -242,7 +249,7 @@ def check(
         "needed": needed,
         "available": available,
         "how": how,
-        "chars_per_line": int(width // max(avg, 0.1)),
+        "chars_per_line": int(min(width // max(avg, 0.1), 999)),
     }
 
 
@@ -267,6 +274,11 @@ def self_test() -> int:
     assert wrap("one two three four five six", 40, 10, "No Such Font 123") > 1
     r = check(["x " * 400], [0, 0, 12700 * 200, 12700 * 40], 12, "No Such Font 123")
     assert not r["fits"] and r["needed"] > r["available"]
+    ten, box = [f"{i}" for i in range(10)], [0, 0, 12700 * 200, 12700 * 100]
+    assert not check(ten, box, 12, "No Such Font 123")["fits"]
+    two = {"ins": [0, 0, 0, 0], "cols": 2, "gap": 0}
+    assert check(ten, box, 12, "No Such Font 123", frame=two)["fits"], "two columns hold twice"
+    assert check(["a\nb"], box, 12, "No Such Font 123")["needed"] == 2, "a soft break is a line"
     print("self-test OK" + ("" if fonts else " (no bundled font found: metric path not exercised)"))
     return 0
 

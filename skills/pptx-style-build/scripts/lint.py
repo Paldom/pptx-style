@@ -6,9 +6,9 @@
 Errors: broken package (content types, dangling rels, orphan parts, slide ids, sections),
 layouts outside the contract, off-palette colours, non-theme fonts, text below the
 template's smallest size, shapes off the slide, free shapes over master/layout chrome,
-leftover sample or prompt text, missing titles, missing notes on content slides, text
-overflow measured with real font metrics. Warnings: approximate fits (font missing),
-empty placeholders, low contrast.
+leftover sample or prompt text, missing titles, missing notes on content slides, text and
+table overflow measured with real font metrics. Warnings: approximate fits (font missing),
+table rows that grow, empty placeholders, low contrast.
 Exit codes: 0 no errors, 1 errors, 2 usage/read error.
 """
 
@@ -26,6 +26,60 @@ import pptx_core as core
 from pptx_core import q
 
 REL_ATTRS = (q("r:id"), q("r:embed"), q("r:link"), q("r:pict"))
+
+
+def build_report(deck) -> list[dict] | None:
+    """Slide sources from <deck>.build.json, if that file describes exactly this deck."""
+    path = Path(deck).with_suffix(".build.json")
+    if not path.exists():
+        return None
+    rep = json.loads(path.read_text(encoding="utf-8"))
+    known = rep.get("output_sha256")  # absent in reports written by 0.1.0
+    if known and known != core.sha256(Path(deck).read_bytes()):
+        return None
+    return rep["slides"]
+
+
+def table_growth(pkg, el, theme) -> tuple[int, list[int], bool]:
+    """(EMU the table grows, 1-based rows that grow, measured?) once its text is laid out.
+
+    PowerPoint makes a row taller when its text does not fit; the file keeps the old height."""
+    tbl = el.find(f".//{q('a:tbl')}")
+    widths = [int(g.get("w", 0)) for g in tbl.iter(q("a:gridCol"))]
+    grown, rows, measured = 0, [], True
+    for n, tr in enumerate(tbl.findall(q("a:tr")), 1):
+        have, need = int(tr.get("h", 0)), 0
+        for k, tc in enumerate(tr.findall(q("a:tc"))):
+            body = tc.find(q("a:txBody"))
+            if body is None or core.merged_away(tc) or int(tc.get("rowSpan", 1)) > 1:
+                continue
+            pr = tc.find(q("a:tcPr"))
+            m = {"marL": 91440, "marR": 91440, "marT": 45720, "marB": 45720}
+            m.update(
+                (a, int(v)) for a, v in (pr.attrib if pr is not None else {}).items() if a in m
+            )
+            rpr = next(iter([*body.iter(q("a:rPr")), *body.iter(q("a:endParaRPr"))]), None)
+            size = int(rpr.get("sz", 1800)) / 100 if rpr is not None else 18.0
+            bold = rpr is not None and rpr.get("b") == "1"
+            lat = rpr.find(q("a:latin")) if rpr is not None else None
+            face = lat.get("typeface", "+mn-lt") if lat is not None else "+mn-lt"
+            if face.startswith("+"):
+                face = theme["fonts"].get("major" if face.startswith("+mj") else "minor") or face
+            width = sum(widths[k : k + int(tc.get("gridSpan", 1))]) - m["marL"] - m["marR"]
+            text = core.paragraphs(body)
+            if not any(text):
+                continue
+            lines = sum(
+                fit.wrap(x, max(width, 1) / core.EMU_PER_PT, size, face, bold)
+                for p in text
+                for x in p.split("\n")
+            )
+            measured = measured and fit.find_font(face, bold)[1] != "missing"
+            need = max(need, round(lines * size * 1.2 * core.EMU_PER_PT) + m["marT"] + m["marB"])
+        if need > have + core.EMU_PER_PT:
+            grown += need - have
+            rows.append(n)
+    return grown, rows, measured
 
 
 def distinctive(text: str) -> bool:
@@ -58,7 +112,7 @@ def lint(deck, contract: dict, require_notes: bool = True, build_report=None) ->
         for S in P["slots"].values():
             for t in S.get("text") or []:
                 for x in t if isinstance(t, list) else [t]:
-                    if distinctive(str(x)):
+                    if x and distinctive(str(x)):
                         sample_text.add(str(x).strip())
         for R in P["repeats"].values():
             for S in R["slots"]:
@@ -177,6 +231,10 @@ def lint(deck, contract: dict, require_notes: bool = True, build_report=None) ->
             ph = core.ph_of(el)
             ebox = core.effective_box(pkg, el, box, lp, master)
             name = c.get("name", "") if c is not None else ""
+            is_table = core.kind(el) == "table"
+            grown, grown_rows, measured = (
+                table_growth(pkg, el, theme) if is_table and ebox else (0, [], True)
+            )
             if ebox and len(p) == 1:
                 tol = core.EMU_PER_PT * 2
                 if (
@@ -187,19 +245,32 @@ def lint(deck, contract: dict, require_notes: bool = True, build_report=None) ->
                 ):
                     add("error", "off-slide", tag, f"shape {name!r} extends beyond the slide")
                 band = contract["derived"].get("footer_band")
-                if (
-                    core.kind(el) == "table"
-                    and band
-                    and tuple(ebox) not in allowed_boxes
-                    and ebox[1] + ebox[3] > band[1]
-                ):
+                bottom = ebox[1] + ebox[3] + grown
+                if is_table and grown and bottom > min(band[1] if band else sh, sh):
+                    add(
+                        "error" if measured else "warning",
+                        "table-overflow",
+                        tag,
+                        f"table {name!r}: the text makes rows {grown_rows} taller, and the table runs"
+                        " into the footer or off the slide; shorten the cells or cut rows"
+                        + ("" if measured else " (approximate, font not installed)"),
+                    )
+                elif is_table and band and tuple(ebox) not in allowed_boxes and bottom > band[1]:
                     add(
                         "error",
                         "covers-chrome",
                         tag,
                         f"table {name!r} grows into the footer band; cut rows or split",
                     )
-                if ph is None and tuple(ebox) not in allowed_boxes and core.kind(el) != "table":
+                elif grown:
+                    add(
+                        "warning",
+                        "table-row-grows",
+                        tag,
+                        f"table {name!r}: rows {grown_rows} need more height than the template gives;"
+                        " PowerPoint pushes the rest down, bars and marks on the table stay behind",
+                    )
+                if ph is None and tuple(ebox) not in allowed_boxes and not is_table:
                     for ch in chrome:
                         if core.intersects(ebox, ch["box"]):
                             add(
@@ -212,10 +283,11 @@ def lint(deck, contract: dict, require_notes: bool = True, build_report=None) ->
             tb = core.txbody(el)
             paras = core.paragraphs(tb)
             text = " ".join(paras).strip()
-            for para in paras:
+            cells = [x for b in el.iter(q("a:txBody")) for x in core.paragraphs(b)]
+            for para in [*paras, *(cells if is_table else [])]:
                 if para.strip() in sample_text:
-                    add(
-                        "error",
+                    add(  # a table may keep the sample's headers on purpose
+                        "warning" if is_table else "error",
                         "leftover-sample-text",
                         tag,
                         f"{name!r} still says {para.strip()[:40]!r} from the template's sample slide",
@@ -277,9 +349,8 @@ def _fit(pkg, el, box, paras, lp, master, theme, tag, name, add):
     ph = core.ph_of(el)
     bullets = ph is not None and core.ph_type(ph) in ("body", "obj") and len(paras) > 1
     before, line = core.para_spacing(pkg, el, lp, master)
-    r = fit.check(
-        paras, box, size, face, bold, core.insets(el), 342900 if bullets else 0, 1.2 * line, before
-    )
+    frame = core.text_frame(pkg, el, lp, master)
+    r = fit.check(paras, box, size, face, bold, frame, 342900 if bullets else 0, 1.2 * line, before)
     if r["fits"]:
         return
     approx = r["how"] == "missing"
@@ -433,9 +504,7 @@ def main(argv=None) -> int:
         return 2
     try:
         contract = core.load_contract(a.contract)
-        report_path = Path(a.deck).with_suffix(".build.json")
-        report = json.loads(report_path.read_text())["slides"] if report_path.exists() else None
-        findings = lint(a.deck, contract, not a.no_require_notes, report)
+        findings = lint(a.deck, contract, not a.no_require_notes, build_report(a.deck))
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

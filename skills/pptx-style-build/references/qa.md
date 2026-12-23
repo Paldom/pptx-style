@@ -8,7 +8,10 @@
 `fit.py` measures text with the theme font's real advance widths (TrueType/OpenType
 `cmap` + `hmtx` + `head.unitsPerEm`, read with the stdlib), wraps greedily word by
 word, and compares lines needed with lines available: box minus insets and the space
-before each paragraph, 1.2 × size × the paragraph's line spacing per line. Kerning,
+before each paragraph, 1.2 × size × the paragraph's line spacing per line (LibreOffice
+Impress uses the same font-independent 1.2). Insets, columns, vertical text and no-wrap
+are inherited from the layout and master, as in PowerPoint. Table rows are measured cell
+by cell, because PowerPoint makes a row taller instead of clipping its text. Kerning,
 ligatures and complex-script shaping are ignored, so widths get a 3 % margin and the
 result stays an estimate even with the right font. Font lookup:
 exact family in the OS font folders and `$PPTX_STYLE_FONT_DIRS`, else a
@@ -25,7 +28,9 @@ names slide, shape and capacity.
 
 Sources: [OpenType hmtx](https://learn.microsoft.com/en-us/typography/opentype/spec/hmtx),
 [hhea](https://learn.microsoft.com/en-us/typography/opentype/spec/hhea),
-[Metric-compatible fonts](https://wiki.archlinux.org/title/Metric-compatible_fonts).
+[Metric-compatible fonts](https://wiki.archlinux.org/title/Metric-compatible_fonts),
+[LibreOffice `ImplCalculateFontIndependentLineSpacing`](https://github.com/LibreOffice/core/blob/master/editeng/source/editeng/impedit3.cxx),
+[MS-OE376 2.1.1347: minimal table row height](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/a35c421b-ad3b-4f37-9d0d-ec850b2e8570).
 
 ## Lint codes
 
@@ -34,6 +39,7 @@ Errors (exit 1):
 | Code | Fix |
 | --- | --- |
 | `text-overflow` | shorten, move to notes, split |
+| `table-overflow` | the text makes rows taller until the table reaches the footer or leaves the slide: shorten cells, cut rows, or use two slides |
 | `missing-title` | fill the title placeholder |
 | `missing-notes` | add `notes` (exempt: slide 1 and slides on layouts of type `title` or `secHead`) |
 | `prompt-only-content` | fill the placeholder whose prompt looks like content (`01`); new specs are rejected earlier, this catches decks edited by hand |
@@ -46,8 +52,10 @@ Errors (exit 1):
 
 Warnings: `template-hardcoded-colour` (the template's own off-theme colour),
 `no-title-placeholder` (the sample slide keeps its title in a text box),
-`empty-placeholder`, `low-contrast`, and `text-overflow` when the font is missing and
-the overflow is small.
+`empty-placeholder`, `low-contrast`, `table-row-grows` (rows get taller than the template
+drew them, so bars and marks no longer line up), `leftover-sample-text` in table cells
+(headers may be kept on purpose), and `text-overflow` (small ones) or `table-overflow`
+when the font is missing.
 
 ## Render
 
@@ -56,8 +64,9 @@ the overflow is small.
 tiles a `contact-sheet.png`. Without LibreOffice it prints `SKIPPED` and exits 0
 (`--require` makes it exit 3): lint still stands, but say the visual check is owed.
 LibreOffice substitutes missing fonts and wraps differently from PowerPoint, so the
-render is labelled **APPROXIMATE** whenever a theme font is not installed; judge layout
-and overlap, not exact line breaks. Fonts in `PPTX_STYLE_FONT_DIRS` are loaded into the
+render is labelled **APPROXIMATE** whenever a theme font is not installed, or the PDF shows
+that LibreOffice used another one; judge layout and overlap, not exact line breaks. Without
+`--contract` the label says that fonts were not checked. Fonts in `PPTX_STYLE_FONT_DIRS` are loaded into the
 private LibreOffice profile, so the render uses them without a system install.
 LibreOffice also applies `normAutofit` shrinking when it opens a file while PowerPoint
 only does so after an edit: a render can look tidier than the deck will in PowerPoint,
@@ -67,7 +76,9 @@ Sources: [LibreOffice start parameters](https://help.libreoffice.org/latest/en-U
 
 ## Review rubric
 
-Look at the contact sheet fresh (a subagent is ideal), slide by slide.
+Look at the contact sheet fresh (a subagent is ideal), slide by slide. Its tiles are 320
+pixels wide, too small for body text: open `slide-NN.png` to judge clipping, tables and
+anything lint warned about.
 
 Hard (fix before delivery): text cut off or overlapping; content over the logo, page
 number or footer; broken image; empty placeholder visible; leftover sample text;
@@ -84,7 +95,11 @@ content fit.
 
 - Cloned slides get their own chart parts and embedded workbooks; two clones of a chart
   pattern never share data. Images are shared. Notes are created fresh, and a notes
-  master is created when the template has none.
+  master is created when the template has none. A clone of a hidden sample is visible.
+- A replaced picture also loses its SVG twin (`svgBlip` in the picture's extension list):
+  renderers that know SVG draw it instead of the PNG, so the old picture would stay.
+- A part that declares a DTD, a package that unpacks to over 256 MB and 100 times its own
+  size, a Strict Open XML file and a macro-enabled file are refused, never repaired.
 - Removed slides are dropped from the relationship graph and every unreachable part is
   deleted, so an icon-bank appendix does not bloat the output. Custom shows and
   sections that point at removed slides are pruned (create mode drops the template's

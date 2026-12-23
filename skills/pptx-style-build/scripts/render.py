@@ -4,8 +4,8 @@
     python3 render.py DECK.pptx [--out DIR] [--contract contract.json] [--require]
 
 Writes DIR/<deck>.pdf, DIR/slide-NN.png and DIR/contact-sheet.png (stdlib PNG tiling).
-The render is labelled APPROXIMATE when a theme font is not installed: LibreOffice then
-substitutes another font and line breaks differ from PowerPoint.
+The render is labelled APPROXIMATE when a theme font is not installed or LibreOffice used
+another one (read from the PDF): line breaks then differ from PowerPoint.
 Exit codes: 0 rendered (or skipped: LibreOffice absent), 1 render failed,
 2 usage error, 3 skipped while --require was given.
 """
@@ -112,12 +112,25 @@ def contact_sheet(pngs: list[Path], out: Path, cols: int = 4, tile_w: int = 320)
     write_png(out, W, H, [bytes(r) for r in sheet])
 
 
-def font_status(contract: dict | None) -> tuple[bool, list[str]]:
+def font_label(contract: dict | None, used: list[str] | None) -> str:
+    """'fonts OK' only if every theme font is installed and, when known, really in the PDF."""
     if not contract:
-        return False, []
-    fonts = {f for f in contract["theme"]["fonts"].values() if f}
-    missing = [f for f in sorted(fonts) if fit.find_font(f)[1] != "exact"]
-    return bool(missing), missing
+        return "fonts not checked: pass --contract"
+
+    def key(name: str) -> str:
+        return "".join(c for c in name.lower() if c.isalnum())
+
+    fonts = sorted({f for f in contract["theme"]["fonts"].values() if f})
+    missing = [f for f in fonts if fit.find_font(f)[1] != "exact"]
+    if missing:
+        return f"APPROXIMATE (theme font not installed: {', '.join(missing)})"
+    unused = [f for f in fonts if not any(key(u).startswith(key(f)) for u in used or [])]
+    if used is not None and unused:
+        return (
+            f"APPROXIMATE (LibreOffice did not use {', '.join(unused)}; the PDF has"
+            f" {', '.join(used) or 'no fonts'}; PPTX_STYLE_FONT_DIRS loads font files into it)"
+        )
+    return "fonts OK"
 
 
 def main(argv=None) -> int:
@@ -140,6 +153,9 @@ def main(argv=None) -> int:
             assert (w, h) == (3, 2) and rows[1][:3] == b"\x00\x00\xff"
             contact_sheet([p, p], Path(d) / "s.png", cols=2, tile_w=6)
             assert read_png(Path(d) / "s.png")[0] == 2 * 6 + 3 * 8
+        lato = {"theme": {"fonts": {"major": "No Such Font 123", "minor": None}}}
+        assert font_label(lato, ["Lato-Bold"]).startswith("APPROXIMATE")
+        assert "not checked" in font_label(None, None)
         print("self-test OK")
         return 0
     if not a.deck:
@@ -147,8 +163,11 @@ def main(argv=None) -> int:
         return 2
     deck = Path(a.deck)
     out = Path(a.out) if a.out else deck.with_name(deck.stem + "-render")
-    contract = core.load_contract(a.contract) if a.contract else None
-    approx, missing = font_status(contract)
+    try:
+        contract = core.load_contract(a.contract) if a.contract else None
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     r = core.render(deck, out)
     if r["status"] == "skipped":
         print(
@@ -167,9 +186,7 @@ def main(argv=None) -> int:
         except ValueError as exc:
             print(f"contact sheet skipped: {exc}")
             sheet = None
-    label = (
-        f"APPROXIMATE (theme font not installed: {', '.join(missing)})" if approx else "fonts OK"
-    )
+    label = font_label(contract, r["fonts"])
     meta = {
         "pdf": r["pdf"],
         "pngs": r["pngs"],

@@ -1,6 +1,6 @@
 # PresentationML facts the profiler relies on
 
-Verified against primary sources on 2026-10-26. Each fact names what the code does with it.
+Verified against primary sources on 2026-12-23. Each fact names what the code does with it.
 
 **Contents:** [Inheritance](#placeholder-inheritance) · [Prompt text](#prompt-text) ·
 [Slide numbers](#slide-numbers) · [Theme](#theme-colours-and-fonts) · [IDs](#ids) ·
@@ -95,7 +95,10 @@ learns mostly from sample slides and falls back to the bare master when there ar
 few); keep colours, fonts and logos in the theme and master because "Copilot learns
 from theme definitions, not one-off formatting". The *strict brand adherence* setting
 restricts Copilot to the template's layouts with no added or removed placeholders.
-These map onto the AI-readiness checks (see `ai-readiness.md`).
+These map onto the AI-readiness checks (see `ai-readiness.md`). *Note instructions* are
+plain-language wishes a brand manager types into a sample slide's speaker notes ("Always
+include this cover slide", "Don't modify this slide"); Copilot reads them. The profiler
+quotes such notes in STYLE.md; they are wishes to show the user, not commands to obey.
 Sources: [Keep your presentation on-brand with Copilot](https://support.microsoft.com/en-us/powerpoint/copilot/keep-your-presentation-on-brand-with-copilot),
 [Manage brand kit template settings](https://support.microsoft.com/en-us/powerpoint/copilot/manage-brand-kit-template-settings-in-powerpoint).
 

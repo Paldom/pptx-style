@@ -1,6 +1,6 @@
 # Support
 
-Thanks for using Pptx Style! Fastest routes to help:
+Thanks for using PPTX Style! Fastest routes to help:
 
 - **A skill misbehaves or never triggers** — open a
   [bug report](../../issues/new?template=bug_report.md). Include the skill name,

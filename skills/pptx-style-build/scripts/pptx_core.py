@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import io
 import json
 import os
 import posixpath
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -44,7 +44,9 @@ SHAPE_TAGS = {"sp", "grpSp", "graphicFrame", "pic", "cxnSp", "contentPart", "Alt
 FOOTER_PH = {"dt", "ftr", "sldNum"}
 TITLE_PH = {"title", "ctrTitle"}
 PROMPT_CONTENT_RE = re.compile(r"^\s*[\d.\-/:]{1,6}\s*$")
-LEFTOVER_RE = re.compile(r"lorem|ipsum|\bxxx+\b|\bTODO\b|\[insert|click to (add|edit)", re.I)
+# TODO only in capitals: "todo" is an everyday word in Spanish and Portuguese
+LEFTOVER_RE = re.compile(r"lorem|ipsum|\bxxx+\b|(?-i:\bTODO\b)|\[insert|click to (add|edit)", re.I)
+BOMB_BYTES, BOMB_RATIO = 256 * 2**20, 100
 
 
 def q(tag: str) -> str:
@@ -64,19 +66,34 @@ def local(el) -> str:
 # serializer dropped onto the root element.
 
 
+class _Tree(ET.TreeBuilder):
+    """Collects namespace declarations and refuses a DTD, before any entity expands."""
+
+    def __init__(self):
+        super().__init__()
+        self.decls: list[tuple[str, str]] = []
+
+    def start_ns(self, pfx, uri):
+        if (pfx or "", uri) not in self.decls:
+            self.decls.append((pfx or "", uri))
+
+    def doctype(self, _name, _pubid, _system):
+        raise ValueError("an XML part declares a DTD, which Office files never do; not opening it")
+
+
 def parse_xml(data: bytes):
-    decls: list[tuple[str, str]] = []
-    for _ev, (pfx, uri) in ET.iterparse(io.BytesIO(data), events=("start-ns",)):  # noqa: S314
-        if (pfx, uri) not in decls:
-            decls.append((pfx, uri))
-    return ET.fromstring(data), decls  # noqa: S314
+    tree = _Tree()
+    parser = ET.XMLParser(target=tree)  # noqa: S314 - DTDs, and so entities, are refused above
+    parser.feed(data)
+    return parser.close(), tree.decls
 
 
 def dump_xml(root, decls) -> bytes:
     default = None
     for pfx, uri in decls:
         if pfx:
-            ET.register_namespace(pfx, uri)
+            if not re.fullmatch(r"ns\d+", pfx):  # reserved: ElementTree picks its own ns0, ns1
+                ET.register_namespace(pfx, uri)
         else:
             default = uri
     if default:  # ET's default_namespace= rejects unqualified attributes, so use a stand-in prefix
@@ -113,9 +130,17 @@ class Package:
                 " save it as .pptx/.potx first"
             )
         with zipfile.ZipFile(self.path) as z:
+            size = sum(i.file_size for i in z.infolist())
+            if size > BOMB_BYTES and size > BOMB_RATIO * self.path.stat().st_size:
+                raise ValueError(
+                    f"{self.path.name}: unpacks to {size // 2**20} MB from a far smaller file"
+                    " (zip bomb?); not opening it"
+                )
             for info in z.infolist():
                 if not info.is_dir():
                     self.parts[info.filename] = z.read(info)
+        if "[Content_Types].xml" not in self.parts:
+            raise ValueError(f"{self.path.name}: a zip file, but not an Office document")
         self._xml: dict[str, tuple] = {}
         self.dirty: set[str] = set()
 
@@ -160,9 +185,12 @@ class Package:
     def save(self, path) -> None:
         self.flush()
         order = ["[Content_Types].xml"] + [n for n in self.parts if n != "[Content_Types].xml"]
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        path = Path(path)
+        tmp = path.with_name(path.name + ".tmp")  # a full disk must not leave half a deck
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
             for n in order:
                 z.writestr(n, self.parts[n])
+        tmp.replace(path)
 
     # content types
     def content_type(self, name: str) -> str | None:
@@ -259,9 +287,21 @@ class Package:
     @property
     def main(self) -> str:
         for r in self.rels(""):
-            if r["Type"].endswith("/officeDocument"):
+            if r["Type"].endswith("/officeDocument") and r.get("part") in self.parts:
+                if self.xml(r["part"]).tag != q("p:presentation"):
+                    raise ValueError(
+                        f"{self.path.name}: not a PowerPoint presentation (or saved as Strict Open"
+                        " XML: save it again as a normal .pptx)"
+                    )
                 return r["part"]
-        raise ValueError("no officeDocument relationship: not a PresentationML package")
+        raise ValueError(f"{self.path.name}: corrupt, the presentation part is missing")
+
+    def refuse_macros(self) -> None:
+        if "macroEnabled" in (self.content_type(self.main) or ""):
+            raise ValueError(
+                f"{self.path.name}: macro-enabled files (.pptm/.potm) are not supported; save a"
+                " .pptx/.potx copy (macros are never run or copied)"
+            )
 
     def slide_ids(self) -> list[tuple]:
         """[(sldId element, rId, slide part)] in presentation order."""
@@ -469,8 +509,14 @@ def paragraphs(txbody) -> list[str]:
     if txbody is None:
         return []
     out = []
-    for p in txbody.findall(q("a:p")):
-        out.append("".join(t.text or "" for t in p.iter(q("a:t"))))
+    for p in txbody.findall(q("a:p")):  # a soft line break (a:br) reads as a newline
+        out.append(
+            "".join(
+                "\n" if local(t) == "br" else t.text or ""
+                for t in p.iter()
+                if local(t) in ("t", "br")
+            )
+        )
     return out
 
 
@@ -514,6 +560,22 @@ def kind(el) -> str:
             return "textbox"
         return "shape"
     return {"grpSp": "group", "pic": "picture", "cxnSp": "connector"}.get(name, name)
+
+
+def opaque(el) -> str | None:
+    """What a shape is when no fill can edit it: SmartArt, media, OLE, ink, newer chart types."""
+    k = kind(el)
+    if k == "smartart":
+        return "SmartArt graphic"
+    if k == "picture":
+        nv = el.find(f"{q('p:nvPicPr')}/{q('p:nvPr')}")
+        names = {local(c) for c in nv.iter()} if nv is not None else set()
+        media = {"videoFile", "audioFile", "wavAudioFile", "quickTimeFile", "audioCd"}
+        return "video or audio clip" if names & media else None
+    if k == "AlternateContent" and txbody(el) is None:
+        inner = alt_choice(el)
+        k = "object" if inner is None or local(inner) in ("graphicFrame", "contentPart") else k
+    return "embedded object" if k in ("object", "contentPart") else None
 
 
 def prst(el) -> str | None:
@@ -770,28 +832,67 @@ def para_spacing(pkg, el, layout, master) -> tuple[float, float]:
     return before or 0.0, line or 1.0
 
 
-def insets(el):
-    tb = txbody(el)
-    bp = tb.find(q("a:bodyPr")) if tb is not None else None
-    g = (lambda k, d: int(bp.get(k, d))) if bp is not None else (lambda k, d: d)
-    return g("lIns", 91440), g("tIns", 45720), g("rIns", 91440), g("bIns", 45720)
+def text_frame(pkg, el, layout, master) -> dict:
+    """Body properties that decide how much fits, inherited from layout and master."""
+    shapes, ph = [el], ph_of(el)
+    for part in (layout, master) if ph is not None else ():
+        if part is not None:
+            shapes.append(match_ph(pkg.xml(part), ph, master_level=(part == master)))
+    props = [
+        bp.attrib
+        for tb in (txbody(s) for s in shapes if s is not None)
+        if tb is not None and (bp := tb.find(q("a:bodyPr"))) is not None
+    ]
+
+    def get(key, default):
+        return next((p[key] for p in props if key in p), default)
+
+    return {
+        "ins": [
+            int(get("lIns", 91440)),
+            int(get("tIns", 45720)),
+            int(get("rIns", 91440)),
+            int(get("bIns", 45720)),
+        ],
+        "cols": int(get("numCol", 1)),
+        "gap": int(get("spcCol", 0)),
+        "vertical": get("vert", "horz") != "horz",
+        "wrap": get("wrap", "square") != "none",
+    }
 
 
-def capacity(box, size_pt, el=None):
+def text_area(box, frame: dict | None) -> tuple[int, int, int]:
+    """(width of one column, height, columns) in EMU for text in a box."""
+    f = {"ins": [91440, 45720, 91440, 45720], "cols": 1, "gap": 0, **(frame or {})}
+    li, ti, ri, bi = f["ins"]
+    w, h = box[2] - li - ri, box[3] - ti - bi
+    if f.get("vertical"):
+        w, h = h, w
+    n = max(f["cols"], 1)
+    return max((w - f["gap"] * (n - 1)) // n, 0), max(h, 0), n
+
+
+def capacity(box, size_pt, frame=None):
     """Rough (lines, chars_per_line) estimate at 0.5em average glyph width."""
     if not box:
         return None
-    li, ti, ri, bi = insets(el) if el is not None else (91440, 45720, 91440, 45720)
-    w = max(box[2] - li - ri, 0) / EMU_PER_PT
-    h = max(box[3] - ti - bi, 0) / EMU_PER_PT
-    return [max(int(h // (size_pt * 1.2)), 1), max(int(w // (size_pt * 0.5)), 1)]
+    w, h, n = text_area(box, frame)
+    lines = max(int(h / EMU_PER_PT // (size_pt * 1.2)), 1)
+    return [lines * n, max(int(w / EMU_PER_PT // (size_pt * 0.5)), 1)]
 
 
 # --- extraction: template -> contract --------------------------------------------
 
 
 def slug(s: str, n: int = 28) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+    """'Ütemterv 2026' -> 'utemterv-2026'; letters of other scripts are kept."""
+
+    def plain(c):
+        base = "".join(x for x in unicodedata.normalize("NFKD", c) if not unicodedata.combining(x))
+        return base if base.isascii() else c
+
+    s = "".join(plain(c) for c in unicodedata.normalize("NFC", s))
+    s = re.sub(r"[\W_]+", "-", s.lower()).strip("-")
     return s[:n].strip("-") or "slide"
 
 
@@ -820,21 +921,6 @@ def ph_keys(phs) -> dict:
         seen[base] = seen.get(base, 0) + 1
         out[id(ph)] = base if seen[base] == 1 else f"{base}{seen[base]}"
     return out
-
-
-def describe_shape(pkg, part, el, box, layout, master, theme):
-    tb = txbody(el)
-    ph = ph_of(el)
-    d = {
-        "name": (cnv(el).get("name") if cnv(el) is not None else ""),
-        "kind": kind(el),
-        "box": effective_box(pkg, el, box, layout, master),
-    }
-    if ph is not None:
-        d["ph"] = {"type": ph_type(ph), "idx": int(ph.get("idx", "0"))}
-    if tb is not None:
-        d["text"] = paragraphs(tb)
-    return d
 
 
 def _chrome(pkg, part, layout, master, theme, where):
@@ -881,11 +967,7 @@ def profile(path) -> dict:
     masters = pkg.masters()
     if not masters:
         raise ValueError("template has no slide master")
-    if "macroEnabled" in (pkg.content_type(pkg.main) or ""):
-        raise ValueError(
-            "macro-enabled files (.pptm/.potm) are not supported; save a .pptx/.potx copy"
-            " (macros are never run or copied)"
-        )
+    pkg.refuse_macros()
     master0 = masters[0]
     theme = theme_of(pkg, master0)
     cmap = clr_map(pkg, master0)
@@ -945,6 +1027,7 @@ def profile(path) -> dict:
                     continue
                 b = effective_box(pkg, el, box, None, m)
                 size, face, _bold = text_props(pkg, el, None, m, theme)
+                frame = text_frame(pkg, el, None, m)
                 prompt = paragraphs(txbody(el))
                 prompt_text = "\n".join(t for t in prompt if t)
                 phs.append(
@@ -959,8 +1042,9 @@ def profile(path) -> dict:
                         ),
                         "font_size": size,
                         "font": face,
-                        "capacity": capacity(b, size, el),
+                        "capacity": capacity(b, size, frame),
                         "spacing": list(para_spacing(pkg, el, None, m)),
+                        "frame": frame,
                     }
                 )
             keys = ph_keys(phs)
@@ -1095,6 +1179,15 @@ def profile(path) -> dict:
                 f"shape names look like converter artefacts: {odd[:3]}",
                 "rename shapes to describe their role",
             )
+        fixed = sorted({s["what"] for s in p["slots"].values() if s["kind"] == "object"})
+        if fixed:
+            finding(
+                "uneditable-content",
+                "warning",
+                f"slide {n} ({pid})",
+                f"holds content no fill can change: {', '.join(fixed)}; a clone keeps it as it is",
+                "rebuild it from shapes, a table or a standard chart if it should be fillable",
+            )
         if not p["placeholders_used"]:
             finding(
                 "decorative-sample-slide",
@@ -1202,6 +1295,42 @@ def _contrast_table(theme) -> list[dict]:
     return rows
 
 
+def merged_away(tc) -> bool:
+    """A table cell covered by a merge: it exists in the file but never shows."""
+    return bool({tc.get("hMerge"), tc.get("vMerge")} & {"1", "true"})
+
+
+def chart_part(pkg, slide, frame) -> str | None:
+    ref = frame.find(f".//{q('c:chart')}")
+    return pkg.rel_part(slide, ref.get(q("r:id"))) if ref is not None else None
+
+
+def chart_texts(root) -> list[tuple]:
+    """[(c:title element, text)] typed into the chart: its own title first, then axis titles."""
+    out = []
+    for t in root.iter(q("c:title")):
+        rich = t.find(f"{q('c:tx')}/{q('c:rich')}")
+        text = " ".join(" ".join(paragraphs(rich)).split())
+        if text:
+            out.append((t, text))
+    return out
+
+
+def describe_chart(pkg, slide, frame) -> dict:
+    part = chart_part(pkg, slide, frame)
+    if part not in pkg.parts:
+        return {}
+    root = pkg.xml(part)
+    area = root.find(f".//{q('c:plotArea')}")
+    return {
+        "chart_type": next((local(c) for c in area if local(c).endswith("Chart")), "chart")
+        if area is not None
+        else "chart",
+        "series": len(list(root.iter(q("c:ser")))),
+        "text": [text for _t, text in chart_texts(root)],
+    }
+
+
 def _pattern(pkg, sp, n, tree, lp, master, theme, L) -> dict:
     """Describe a sample slide as a reusable pattern with tagged slots."""
     names: list[str] = []
@@ -1224,10 +1353,10 @@ def _pattern(pkg, sp, n, tree, lp, master, theme, L) -> dict:
         if ph is not None:
             phs_used = True
             if ph_type(ph) in TITLE_PH and not title:
-                title = " ".join(paragraphs(txbody(el))).strip()
+                title = " ".join(" ".join(paragraphs(txbody(el))).split())
     if not title:
         for _p, el, _b in sorted(shapes, key=lambda t: (t[2] or [0, 0])[1]):
-            txt = " ".join(paragraphs(txbody(el))).strip()
+            txt = " ".join(" ".join(paragraphs(txbody(el))).split())
             if txt:
                 title = txt
                 break
@@ -1289,7 +1418,10 @@ def _pattern(pkg, sp, n, tree, lp, master, theme, L) -> dict:
         if k == "table":
             tbl = el.find(f".//{q('a:tbl')}")
             rows = [
-                [" ".join(paragraphs(tc.find(q("a:txBody")))) for tc in tr.findall(q("a:tc"))]
+                [
+                    None if merged_away(tc) else " ".join(paragraphs(tc.find(q("a:txBody"))))
+                    for tc in tr.findall(q("a:tc"))
+                ]
                 for tr in tbl.findall(q("a:tr"))
             ]
             t = tag("tbl")
@@ -1303,21 +1435,27 @@ def _pattern(pkg, sp, n, tree, lp, master, theme, L) -> dict:
             }
             tables.append((t, b))
         elif k == "chart":
-            slots[tag("chart")] = {"kind": "chart", "path": path_str(p), "box": b}
-        elif k == "picture" and len(p) >= 1:
+            slots[tag("chart")] = {
+                "kind": "chart",
+                "path": path_str(p),
+                "box": b,
+                **describe_chart(pkg, sp, el),
+            }
+        elif what := opaque(el):
+            slots[tag("obj")] = {"kind": "object", "what": what, "path": path_str(p), "box": b}
+        elif k == "picture":
             slots[tag("img")] = {
                 "kind": "image",
                 "path": path_str(p),
                 "box": b,
-                "name": names[0]
-                if False
-                else (cnv(el).get("name", "") if cnv(el) is not None else ""),
+                "name": cnv(el).get("name", "") if cnv(el) is not None else "",
             }
         elif txbody(el) is not None and not has_field(el):
             paras = paragraphs(txbody(el))
             if not any(paras) and ph is None:
                 continue
             size, face, _b = text_props(pkg, el, lp, master, theme)
+            frame = text_frame(pkg, el, lp, master)
             entry = {
                 "kind": "bullets" if len([x for x in paras if x]) > 1 else "text",
                 "path": path_str(p),
@@ -1325,8 +1463,9 @@ def _pattern(pkg, sp, n, tree, lp, master, theme, L) -> dict:
                 "box": b,
                 "font_size": size,
                 "font": face,
-                "capacity": capacity(b, size, el),
+                "capacity": capacity(b, size, frame),
                 "spacing": list(para_spacing(pkg, el, lp, master)),
+                "frame": frame,
             }
             key = None
             if ph is not None:
@@ -1564,17 +1703,41 @@ def installed_fonts() -> set[str] | None:
     return {f.strip().lower() for line in out.splitlines() for f in line.split(",") if f.strip()}
 
 
+def pdf_fonts(pdf) -> list[str] | None:
+    """Fonts the PDF really uses ('Lato-Bold'), or None when poppler's pdffonts is absent."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("pdffonts"):
+        return None
+    out = subprocess.run(
+        ["pdffonts", str(pdf)], capture_output=True, text=True, timeout=60, check=False
+    ).stdout
+    names = (line.split()[0] for line in out.splitlines()[2:] if line.strip())
+    return sorted({re.sub(r"^[A-Z]{6}\+", "", n) for n in names})
+
+
 def render(deck, outdir, timeout: int = 240, dpi: int = 60) -> dict:
-    """deck -> outdir/deck.pdf + slide-N.png. Returns {status, pdf, pngs, reason}."""
+    """deck -> outdir/deck.pdf + slide-N.png. Returns {status, pdf, pngs, fonts, reason}."""
     import shutil
     import subprocess
     import tempfile
 
     outdir = Path(outdir)
+    try:  # LibreOffice would happily print a broken file as plain text
+        _main = Package(deck).main
+    except (OSError, ValueError) as exc:
+        return {"status": "failed", "reason": str(exc)}
     soffice = find_soffice()
     if not soffice:
         return {"status": "skipped", "reason": "LibreOffice (soffice) not found"}
     outdir.mkdir(parents=True, exist_ok=True)
+    pdf = outdir / (Path(deck).stem + ".pdf")
+    if pdf.exists():  # an earlier render of this deck: never let it pass for the new one
+        pdf.unlink()
+        for old in outdir.glob("slide-*.png"):
+            if re.fullmatch(r"slide-\d+\.png", old.name):
+                old.unlink()
     with tempfile.TemporaryDirectory() as prof:
         # fonts in $PPTX_STYLE_FONT_DIRS load into the private profile, so a template
         # font file renders without being installed system-wide (fit.py reads the same dirs)
@@ -1605,23 +1768,23 @@ def render(deck, outdir, timeout: int = 240, dpi: int = 60) -> dict:
             subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
             return {"status": "failed", "reason": f"soffice timed out after {timeout}s"}
-    pdf = outdir / (Path(deck).stem + ".pdf")
     if not pdf.exists():
         return {"status": "failed", "reason": "soffice produced no PDF"}
     pngs: list[str] = []
     if shutil.which("pdftoppm"):
-        for old in outdir.glob("slide-*.png"):
-            old.unlink()
         subprocess.run(
             ["pdftoppm", "-png", "-r", str(dpi), str(pdf), str(outdir / "slide")],
             capture_output=True,
             timeout=timeout,
             check=False,
         )
-        pngs = sorted(str(p) for p in outdir.glob("slide-*.png"))
+        pngs = sorted(
+            str(p) for p in outdir.glob("slide-*.png") if re.fullmatch(r"slide-\d+\.png", p.name)
+        )
     return {
         "status": "ok",
         "pdf": str(pdf),
         "pngs": pngs,
+        "fonts": pdf_fonts(pdf),
         "reason": "" if pngs else "pdftoppm not found: PDF only",
     }

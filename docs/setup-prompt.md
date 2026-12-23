@@ -23,7 +23,7 @@ Steps (in this order)
    - Agent B writes mapping.md from STYLE.md: which layout or pattern suits each kind of content (timeline, comparison, cards, numbers, bullets), with capacities.
    Neither agent edits the other's file, the template or .pptx-style/.
 3. Spec, one agent: merge outline.md and mapping.md into deck.json for /pptx-style-build. Use only layout names, pattern ids and fill keys that appear in STYLE.md; use at least three different patterns where the content fits them; notes on every content slide.
-4. Preview gate: with /pptx-style-build, build only the cover and the hardest slide, render them and show me the contact sheet. Wait for my approval. If I am not around, approve it yourself and say so in the report.
+4. Preview gate: with /pptx-style-build, build only the cover and the hardest slide, render them and show me the contact sheet. Wait for my approval. If I am not around, continue and report it as an automated review, not an approval. Never overwrite a deck you did not build.
 5. Build: with /pptx-style-build, build the full deck from deck.json.
    Gate B: the build report (<deck>.build.json) shows 0 lint errors, the slide count equals LENGTH (plus continuation slides if you split), and no off-contract formatting was requested. Fix overflow by shortening, moving detail into the notes, or splitting. Never shrink fonts. At most two fix passes.
 6. Review: a fresh read-only subagent reviews the rendered contact sheet against the hard/soft rubric of pptx-style-build. Fix hard findings in deck.json and rebuild, at most two passes. If LibreOffice is missing, say the visual review is still owed instead of claiming it passed. If the render is labelled APPROXIMATE, say which font was missing.
